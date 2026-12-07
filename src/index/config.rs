@@ -2,8 +2,8 @@ use std::ops::RangeInclusive;
 
 use usearch::{IndexOptions, MetricKind, ScalarKind};
 
-use crate::ascii::Create;
 use crate::error::Error;
+use crate::op::create::Request as Create;
 
 pub const DEFAULT_M: usize = 16;
 pub const M_RANGE: RangeInclusive<usize> = 2..=1024;
@@ -53,16 +53,18 @@ pub const fn quant_word(quant: ScalarKind) -> &'static str {
     }
 }
 
-/// Whether a map value is marked as an index's config, `{ "type": "vector", ... }`.
 pub fn is_config(value: &[u8]) -> bool {
-    bson::RawDocument::from_bytes(value)
-        .is_ok_and(|doc| doc.get_str("type").is_ok_and(|kind| kind == "vector"))
+    let Ok(doc) = bson::RawDocument::from_bytes(value) else {
+        return false;
+    };
+
+    matches!(doc.get_str("type"), Ok("vector"))
 }
 
-/// `{ "type": "vector", "dim", "metric", "quant", "M", "efc", "efs" }`
 pub(super) fn options_of(config: &[u8]) -> Option<IndexOptions> {
     let doc = bson::Document::from_reader(config).ok()?;
     let int = |key| usize::try_from(doc.get_i32(key).ok()?).ok();
+
     Some(IndexOptions {
         dimensions: int("dim")?,
         metric: parse_metric(doc.get_str("metric").ok()?)?,
@@ -74,17 +76,15 @@ pub(super) fn options_of(config: &[u8]) -> Option<IndexOptions> {
     })
 }
 
-/// The config `vop create` stores as its map's value.
-pub fn config_of(create: &Create<'_>) -> Result<Vec<u8>, Error> {
-    let int = |n: usize| i32::try_from(n).map_err(|_| Error::BadCommandLine);
+pub fn config_of(create: &Create) -> Result<Vec<u8>, Error> {
     bson::doc! {
         "type": "vector",
         "dim": i32::from(create.dim),
         "metric": metric_word(create.metric),
         "quant": quant_word(create.quant),
-        "M": int(create.m)?,
-        "efc": int(create.efc)?,
-        "efs": int(create.efs)?,
+        "M": create.m as i32,
+        "efc": create.efc as i32,
+        "efs": create.efs as i32,
     }
     .to_vec()
     .map_err(|_| Error::Internal)
@@ -93,14 +93,16 @@ pub fn config_of(create: &Create<'_>) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ascii;
+    use crate::op::Request;
+    use crate::op::Segments;
 
     #[test]
     fn a_create_line_reads_back_from_its_config() {
         let line = "vop create back 8 0 metric hamming quant b1 M 8 efc 40 efs 20";
-        let Ok(ascii::Request::Create(create)) =
-            ascii::parse(ascii::Tokens::from_line(line).words())
-        else {
+        let request = crate::tests::with_tokens(line, |tokens| {
+            Request::parse(&mut tokens?, &Segments::default())
+        });
+        let Ok(Request::Create(create)) = request else {
             panic!("a create line");
         };
         let config = config_of(&create).unwrap();

@@ -13,14 +13,17 @@ pub struct Item {
 }
 
 impl Item {
-    pub fn new(item_ptr: usize) -> Result<Self> {
+    /// # Safety
+    ///
+    /// A non-null `item_ptr` is an item the engine keeps alive for as long as the `Item` lives.
+    pub unsafe fn new(item_ptr: usize) -> Result<Self> {
         let engine = engine()?;
         let item: *const item = ptr::with_exposed_provenance(item_ptr);
 
         let mut info = item_info::default();
 
         if !item.is_null() {
-            // SAFETY: no connection; the item is kept alive by the callback.
+            // SAFETY: no connection; the caller guarantees the item is alive.
             unsafe { engine.get_item_info(ptr::null(), item, &mut info) };
         } else {
             Err(Error::Internal)?;

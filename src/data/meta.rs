@@ -1,25 +1,25 @@
-//! Metadata: a JSON object on the wire, a BSON document in the engine.
-//!
-//! The document holds only what JSON has: every integer is an int64, and a `$` key such as
-//! `{"$numberLong":"5"}` is a plain field, not extended JSON.
-
 use serde_json::Value as Json;
 
 use crate::error::Error;
 
 pub const MAX_DEPTH: usize = 32;
-/// `{}`: its length, 5, then the terminating zero.
 pub const EMPTY: [u8; 5] = [5, 0, 0, 0, 0];
 
 pub fn from_json(json: &[u8]) -> Result<Vec<u8>, Error> {
     let Ok(json @ Json::Object(_)) = serde_json::from_slice(json) else {
         return Err(Error::BadValue);
     };
+
     if depth(&json) > MAX_DEPTH {
         return Err(Error::BadValue);
     }
-    // Refuses a NUL in a key and an integer past int64.
+
     bson::serialize_to_vec(&json).map_err(|_| Error::BadValue)
+}
+
+pub fn to_json(doc: &[u8]) -> Result<String, Error> {
+    let json: Json = bson::deserialize_from_slice(doc).map_err(|_| Error::Internal)?;
+    serde_json::to_string(&json).map_err(|_| Error::Internal)
 }
 
 fn depth(v: &Json) -> usize {
@@ -28,11 +28,6 @@ fn depth(v: &Json) -> usize {
         Json::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
         _ => 0,
     }
-}
-
-pub fn to_json(doc: &[u8]) -> Result<String, Error> {
-    let json: Json = bson::deserialize_from_slice(doc).map_err(|_| Error::Internal)?;
-    serde_json::to_string(&json).map_err(|_| Error::Internal)
 }
 
 #[cfg(test)]

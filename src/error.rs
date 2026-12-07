@@ -15,7 +15,6 @@ pub enum Error {
 }
 
 impl Error {
-    /// The reply line, worded as arcus-memcached words the same failure.
     pub const fn reply(self) -> &'static [u8] {
         match self {
             Self::BadCommandLine => b"CLIENT_ERROR bad command line format\r\n",

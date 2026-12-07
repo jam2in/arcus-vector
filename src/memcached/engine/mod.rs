@@ -71,7 +71,7 @@ fn engine() -> Result<&'static Engine> {
         return engine.as_ref().ok_or(Error::NotSupported);
     }
 
-    let interface = server::engine().ok_or(Error::Internal)?;
+    let interface = server::api().engine().ok_or(Error::Internal)?;
 
     ENGINE
         .get_or_init(|| Engine::new(interface))

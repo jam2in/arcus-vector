@@ -1,3 +1,4 @@
+use std::mem::MaybeUninit;
 use std::os::raw::c_void;
 use std::{ptr, slice};
 
@@ -17,7 +18,6 @@ unsafe extern "C" {
     fn free(ptr: *mut c_void);
 }
 
-/// The engine, making its calls for one connection.
 #[derive(Clone, Copy)]
 pub struct Store {
     engine: &'static Engine,
@@ -36,8 +36,8 @@ impl Store {
         let mut attr = item_attr {
             readable: 1,
             event: 1,
-            maxcount: i32::try_from(maxcount).unwrap_or(i32::MAX),
-            exptime: server::realtime(exptime),
+            maxcount: maxcount as i32,
+            exptime: server::api().realtime(exptime),
             ..Default::default()
         };
 
@@ -58,8 +58,24 @@ impl Store {
         ok(unsafe { self.engine.remove(self.cookie, key) })
     }
 
-    pub fn upsert(&self, key: &str, field: &str, value: &[u8]) -> Result<()> {
-        let elem = self.alloc(key, field, value)?;
+    pub fn upsert(
+        &self,
+        key: &str,
+        field: &str,
+        len: usize,
+        fill: impl FnOnce(&mut Elem) -> Option<()>,
+    ) -> Result<()> {
+        let elem = self.alloc(key, field, len)?;
+
+        // SAFETY: `elem` is unlinked and ours.
+        let filled = unsafe { Elem::new(elem.expose_provenance()) }
+            .ok()
+            .and_then(|mut new| fill(&mut new));
+        if filled.is_none() {
+            // SAFETY: not inserted, so `elem` is still unlinked and ours.
+            unsafe { self.engine.map_elem_free(self.cookie, elem) };
+            return Err(Error::Internal);
+        }
 
         let mut replaced = false;
         let mut created = false;
@@ -76,21 +92,22 @@ impl Store {
         })
     }
 
-    pub fn update(&self, key: &str, field: &str, value: &[u8]) -> Result<()> {
-        let nbytes = value.len() + CRLF.len();
+    pub fn update(&self, key: &str, field: &str, len: usize, head: &[u8]) -> Result<()> {
+        let nbytes = len + CRLF.len();
 
-        let mut value_data = Vec::new();
+        let mut value_data = Vec::<u8>::new();
         value_data
             .try_reserve_exact(nbytes)
             .map_err(|_| Error::OutOfMemory)?;
-        value_data.extend_from_slice(value);
-        value_data.extend_from_slice(CRLF);
+        let value = &mut value_data.spare_capacity_mut()[..nbytes];
+        value
+            .get_mut(..head.len())
+            .ok_or(Error::Internal)?
+            .write_copy_of_slice(head);
+        value[len..].write_copy_of_slice(CRLF);
 
         // SAFETY: the store's connection.
-        ok(unsafe {
-            self.engine
-                .map_elem_update(self.cookie, key, field, &value_data)
-        })
+        ok(unsafe { self.engine.map_elem_update(self.cookie, key, field, value) })
     }
 
     /// Removes the element at `field`; `NOT_FOUND_ELEMENT` if there is none.
@@ -125,12 +142,13 @@ impl Store {
             elem_ptr.expose_provenance()
         };
 
-        Elem::new(elem_ptr)
+        // SAFETY: `map_elem_get` took a reference for us.
+        unsafe { Elem::new(elem_ptr) }
     }
 
-    fn alloc(&self, key: &str, field: &str, value: &[u8]) -> Result<*mut eitem> {
+    fn alloc(&self, key: &str, field: &str, len: usize) -> Result<*mut eitem> {
         let nfield = field.len();
-        let nbytes = value.len() + CRLF.len();
+        let nbytes = len + CRLF.len();
 
         let mut elem = ptr::null_mut();
 
@@ -147,13 +165,12 @@ impl Store {
             self.engine.get_elem_info(self.cookie, elem, &mut info);
             (
                 slice::from_raw_parts_mut(info.score.cast_mut(), nfield),
-                slice::from_raw_parts_mut(info.value.cast::<u8>().cast_mut(), nbytes),
+                slice::from_raw_parts_mut(info.value.cast::<MaybeUninit<u8>>().cast_mut(), nbytes),
             )
         };
 
         field_slice.copy_from_slice(field.as_bytes());
-        value_slice[..value.len()].copy_from_slice(value);
-        value_slice[value.len()..].copy_from_slice(CRLF);
+        value_slice[len..].write_copy_of_slice(CRLF);
 
         Ok(elem)
     }

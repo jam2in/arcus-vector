@@ -4,15 +4,11 @@ mod graph;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use usearch::ScalarKind;
-
 use crate::error::Error;
 use config::options_of;
 pub use config::{config_of, is_config};
 pub use graph::Graph;
 
-/// An index with the address of the Map that holds it, so that the late events of a dropped Map
-/// never reach one created again under its name.
 struct Entry {
     map: usize,
     graph: Arc<Graph>,
@@ -20,61 +16,50 @@ struct Entry {
 
 static INDEXES: LazyLock<RwLock<HashMap<String, Entry>>> = LazyLock::new(RwLock::default);
 
-pub fn create(name: &str, map: usize, config: &[u8]) -> Result<(), Error> {
+pub fn create(name: &str, map: usize, config: &[u8]) -> Result<Arc<Graph>, Error> {
     let options = options_of(config).ok_or(Error::TypeMismatch)?;
-    let taken =
-        |indexes: &HashMap<String, Entry>| indexes.get(name).is_some_and(|e| e.graph.is_open());
-    // A native index reserves per-thread buffers up front; skip building one for a taken name.
-    if taken(&read()) {
-        return Err(Error::Exists);
-    }
-    let graph = Arc::new(Graph::new(&options)?);
-    let mut indexes = write();
-    if taken(&indexes) {
-        return Err(Error::Exists);
-    }
-    indexes.insert(name.to_owned(), Entry { map, graph });
-    Ok(())
-}
-
-/// Takes out the index at `name` if `map` holds it.
-pub fn remove(name: &str, map: usize) -> bool {
-    // Closed outside the registry's lock, which a command in the graph may yet take.
-    let Some(graph) = of_map(name, map) else {
-        return false;
+    let graph = Arc::new(Graph::new(options));
+    let entry = Entry {
+        map,
+        graph: Arc::clone(&graph),
     };
-    graph.close();
+
+    write().insert(name.to_owned(), entry);
+
+    Ok(graph)
+}
+
+pub fn remove(name: &str, graph: &Arc<Graph>) -> bool {
     let mut indexes = write();
-    let held = indexes.get(name).is_some_and(|entry| entry.map == map);
-    held && indexes.remove(name).is_some()
-}
 
-/// Closes the index at `name` to commands, as its Map is gone; its events still find it until its
-/// drop.
-pub fn retire(name: &str) {
-    let graph = read().get(name).map(|entry| Arc::clone(&entry.graph));
-    if let Some(graph) = graph {
-        graph.close();
+    if !indexes
+        .get(name)
+        .is_some_and(|entry| Arc::ptr_eq(&entry.graph, graph))
+    {
+        return false;
     }
+
+    indexes.remove(name);
+
+    true
 }
 
-/// The index at `name`, for a command.
 pub fn get(name: &str) -> Option<Arc<Graph>> {
     let indexes = read();
-    let entry = indexes.get(name).filter(|entry| entry.graph.is_open())?;
+    let entry = indexes.get(name)?;
+
     Some(Arc::clone(&entry.graph))
 }
 
-/// The index at `name` if `map` holds it, for an event of that Map.
 pub fn of_map(name: &str, map: usize) -> Option<Arc<Graph>> {
     let indexes = read();
-    let entry = indexes.get(name).filter(|entry| entry.map == map)?;
-    Some(Arc::clone(&entry.graph))
-}
+    let entry = indexes.get(name)?;
 
-/// The dimensions and scalar kind of the index at `name`.
-pub fn layout(name: &str) -> Option<(usize, ScalarKind)> {
-    get(name).map(|graph| (graph.dimensions(), graph.scalar_kind()))
+    if entry.map != map {
+        return None;
+    }
+
+    Some(Arc::clone(&entry.graph))
 }
 
 fn read() -> RwLockReadGuard<'static, HashMap<String, Entry>> {
@@ -87,6 +72,8 @@ fn write() -> RwLockWriteGuard<'static, HashMap<String, Entry>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use usearch::ScalarKind;
+
     use super::*;
 
     /// A config for an index of `dim` dimensions, with the default graph parameters.
@@ -100,11 +87,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_name_is_created_once() {
+    fn a_new_map_takes_the_name_over() {
         let config = test_config(4, "cos", "f32");
-        assert_eq!(create("once", 0, &config), Ok(()));
-        assert_eq!(create("once", 0, &config), Err(Error::Exists));
-        assert!(read().contains_key("once"));
+        let old = create("taken", 0, &config).unwrap();
+        let new = create("taken", 0, &config).unwrap();
+        assert!(!remove("taken", &old));
+        assert!(Arc::ptr_eq(&of_map("taken", 0).unwrap(), &new));
     }
 
     #[test]
@@ -120,7 +108,8 @@ pub(crate) mod tests {
         .enumerate()
         {
             let config = test_config(8, metric, quant);
-            assert_eq!(create(&format!("kind{n}"), 0, &config), Ok(()));
+            let name = format!("kind{n}");
+            assert_eq!(create(&name, 0, &config).unwrap().build(), Ok(()));
         }
     }
 
@@ -130,22 +119,19 @@ pub(crate) mod tests {
             "type": "vector", "dim": 8, "metric": "l2", "quant": "f16", "M": 32, "efc": 200,
             "efs": 10,
         };
-        assert_eq!(create("fromcfg", 0, &config.to_vec().unwrap()), Ok(()));
-        assert_eq!(layout("fromcfg"), Some((8, ScalarKind::F16)));
+        let graph = create("fromcfg", 0, &config.to_vec().unwrap()).unwrap();
+        assert_eq!(graph.layout(), (8, ScalarKind::F16));
     }
 
     #[test]
     fn a_marked_value_of_another_shape_is_not_an_index() {
         let config = bson::doc! { "type": "vector", "dim": 8 };
-        assert_eq!(
-            create("other", 0, &config.to_vec().unwrap()),
-            Err(Error::TypeMismatch)
-        );
+        assert!(create("other", 0, &config.to_vec().unwrap()).is_err());
     }
 
     #[test]
     fn an_event_reaches_only_the_index_its_map_holds() {
-        assert_eq!(create("remade", 7, &test_config(4, "cos", "f32")), Ok(()));
+        assert!(create("remade", 7, &test_config(4, "cos", "f32")).is_ok());
         assert!(of_map("remade", 7).is_some());
         assert!(of_map("remade", 8).is_none());
         assert!(get("remade").is_some());
@@ -153,22 +139,9 @@ pub(crate) mod tests {
 
     #[test]
     fn removing_takes_an_index_out_once() {
-        assert_eq!(create("gone", 0, &test_config(4, "cos", "f32")), Ok(()));
-        assert!(!remove("gone", 1));
-        assert!(remove("gone", 0));
-        assert!(!remove("gone", 0));
+        let graph = create("gone", 0, &test_config(4, "cos", "f32")).unwrap();
+        assert!(remove("gone", &graph));
+        assert!(!remove("gone", &graph));
         assert!(get("gone").is_none());
-    }
-
-    #[test]
-    fn a_retired_index_is_hidden_from_commands_until_its_drop() {
-        let config = test_config(4, "cos", "f32");
-        assert_eq!(create("retired", 1, &config), Ok(()));
-        retire("retired");
-        assert!(get("retired").is_none());
-        assert!(of_map("retired", 1).is_some());
-        assert!(remove("retired", 1));
-        assert_eq!(create("retired", 2, &config), Ok(()));
-        assert!(get("retired").is_some());
     }
 }

@@ -1,3 +1,4 @@
+use std::mem::MaybeUninit;
 use std::ptr;
 
 use super::{CRLF, Engine, Result, engine};
@@ -11,14 +12,17 @@ pub struct Elem {
 }
 
 impl Elem {
-    pub fn new(elem_ptr: usize) -> Result<Self> {
+    /// # Safety
+    ///
+    /// A non-null `elem_ptr` is an element with a reference held for as long as the `Elem` lives.
+    pub unsafe fn new(elem_ptr: usize) -> Result<Self> {
         let engine = engine()?;
 
         let elem: *mut eitem = ptr::with_exposed_provenance_mut(elem_ptr);
         let mut info = eitem_info::default();
 
         if !elem.is_null() {
-            // SAFETY: no connection; the element is kept alive by its reference.
+            // SAFETY: no connection; the caller holds a reference to the element.
             unsafe { engine.get_elem_info(ptr::null(), elem, &mut info) };
         } else {
             Err(Error::Internal)?;
@@ -57,20 +61,20 @@ impl Elem {
     /// # Safety
     ///
     /// No other thread may access the element while the slice lives.
-    pub unsafe fn value_mut(&mut self) -> Option<&mut [u8]> {
+    pub unsafe fn value_mut(&mut self) -> Option<&mut [MaybeUninit<u8>]> {
         let info = &self.info;
 
         if info.value.is_null() || info.naddnl != 0 {
             return None;
         }
 
-        // SAFETY: as in `value`; the caller ensures exclusive access.
-        let value = unsafe {
-            std::slice::from_raw_parts_mut(info.value.cast::<u8>().cast_mut(), info.nbytes as usize)
-        };
+        let len = (info.nbytes as usize).checked_sub(CRLF.len())?;
 
-        let len = value.len() - if value.ends_with(CRLF) { CRLF.len() } else { 0 };
-        Some(&mut value[..len])
+        // SAFETY: `len` bytes, kept alive by the element's reference; the caller ensures exclusive
+        // access.
+        Some(unsafe {
+            std::slice::from_raw_parts_mut(info.value.cast::<MaybeUninit<u8>>().cast_mut(), len)
+        })
     }
 
     pub fn release(self) {

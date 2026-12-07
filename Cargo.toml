@@ -4,7 +4,7 @@ description = "Vector search for arcus-memcached, loaded as an ASCII protocol ex
 version = "0.1.0"
 edition = "2024"
 # let-chains (`if let .. && let ..`).
-rust-version = "1.88"
+rust-version = "1.93"
 publish = false
 
 [lib]

@@ -1,5 +1,6 @@
 //! The engine functions over Rust types, with the handle and fixed arguments filled in.
 
+use std::mem::MaybeUninit;
 use std::os::raw::{c_int, c_void};
 use std::ptr;
 
@@ -157,7 +158,7 @@ impl Engine {
         cookie: Cookie,
         key: &str,
         field: &str,
-        value: &[u8],
+        value: &[MaybeUninit<u8>],
     ) -> Code {
         let (key, nkey) = raw(key);
         let field = field_of(field);
