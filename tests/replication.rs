@@ -2,11 +2,6 @@
 //!
 //! Runs against the master and slave at `ARCUS_VECTOR_MASTER` and `ARCUS_VECTOR_SLAVE`, both
 //! loaded with this extension; without them it skips, unless `CI` is set.
-#![expect(
-    clippy::unwrap_used,
-    reason = "the helpers fail the test that calls them on any error"
-)]
-#![expect(clippy::print_stderr, reason = "a skip says why")]
 
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
