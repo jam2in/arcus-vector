@@ -1,4 +1,4 @@
-use numkong::{Dot, EachScale, cast, f16};
+use numkong::{EachScale, cast, f16};
 use usearch::ScalarKind;
 
 use crate::error::Error;
@@ -74,16 +74,23 @@ impl Quantized {
 
     fn i8(vector: &[f32]) -> Result<Self, Error> {
         let mut out = vec![0; vector.len()];
-        let norm = f32::dot(vector, vector).ok_or(Error::Internal)?.sqrt();
+        let mut max = 0.0_f32;
 
-        if norm.is_nan() || norm <= 0.0 {
+        for x in vector {
+            if x.is_nan() {
+                return Ok(Self::I8(out));
+            }
+
+            max = max.max(x.abs());
+        }
+
+        if !max.is_finite() || max <= 0.0 {
             return Ok(Self::I8(out));
         }
 
         let mut scaled = vec![0.0; vector.len()];
-        let scale = (127.0 / norm) as f32;
 
-        f32::each_scale(vector, scale, 0.0, &mut scaled).ok_or(Error::Internal)?;
+        f32::each_scale(vector, 127.0 / max, 0.0, &mut scaled).ok_or(Error::Internal)?;
         cast(&scaled, &mut out).ok_or(Error::Internal)?;
 
         Ok(Self::I8(out))
@@ -139,13 +146,12 @@ mod tests {
     }
 
     #[test]
-    fn i8_scales_to_unit_length_and_rounds() {
-        // Length 5: 3/5 * 127 = 76.2 and 4/5 * 127 = 101.6.
+    fn i8_scales_the_largest_magnitude_to_127_and_rounds() {
+        // 3/4 * 127 = 95.25.
         assert_eq!(
             Quantized::new(vec![3.0, -4.0], ScalarKind::I8),
-            Ok(Quantized::I8(vec![76, -102]))
+            Ok(Quantized::I8(vec![95, -127]))
         );
-        // One axis takes all of the length.
         assert_eq!(
             Quantized::new(vec![0.0, 9.0, 0.0], ScalarKind::I8),
             Ok(Quantized::I8(vec![0, 127, 0]))
@@ -160,6 +166,10 @@ mod tests {
         );
         assert_eq!(
             Quantized::new(vec![f32::NAN, 1.0], ScalarKind::I8),
+            Ok(Quantized::I8(vec![0, 0]))
+        );
+        assert_eq!(
+            Quantized::new(vec![f32::INFINITY, 1.0], ScalarKind::I8),
             Ok(Quantized::I8(vec![0, 0]))
         );
     }
