@@ -5,6 +5,14 @@ on:
     branches: master
   pull_request:
     branches: develop
+  workflow_dispatch:
+    inputs:
+      master:
+        description: Master address (host:port)
+        required: false
+      slave:
+        description: Slave address (host:port)
+        required: false
 
 permissions:
   contents: read
@@ -120,6 +128,7 @@ jobs:
       - run: cargo build
 
       - name: build-cluster
+        if: github.event_name != 'workflow_dispatch'
         timeout-minutes: 3
         env:
           ZK_CONTAINER: ${{ job.services.zookeeper.id }}
@@ -137,5 +146,5 @@ jobs:
 
       - run: cargo test
         env:
-          ARCUS_VECTOR_MASTER: 127.0.0.1:11211
-          ARCUS_VECTOR_SLAVE: 127.0.0.1:11212
+          ARCUS_VECTOR_MASTER: ${{ github.event_name != 'workflow_dispatch' && '127.0.0.1:11211' || inputs.master }}
+          ARCUS_VECTOR_SLAVE: ${{ github.event_name != 'workflow_dispatch' && '127.0.0.1:11212' || inputs.slave }}
