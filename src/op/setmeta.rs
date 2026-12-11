@@ -58,28 +58,39 @@ impl Request {
 pub struct Job(pub upsert::Job);
 
 impl Job {
+    /// Gives `upsert` back if the new element could not take the old one's vector.
+    ///
     /// # Safety
     ///
     /// The elements of `upsert` live, their Map is locked, and no lane has the new one yet.
-    pub unsafe fn new(upsert: upsert::Job) -> Option<Self> {
+    pub unsafe fn new(upsert: upsert::Job) -> Result<Self, upsert::Job> {
         // SAFETY: the caller's.
-        let old_elem = unsafe { Elem::new(upsert.old?) }.ok()?;
-        // SAFETY: the caller's.
-        let mut new_elem = unsafe { Elem::new(upsert.new) }.ok()?;
-
-        let old_elem = VectorElem::new(&old_elem, upsert.graph.scalar_kind())?;
-        let vector = old_elem.vector_bytes()?;
-
-        // SAFETY: the caller's.
-        unsafe { VectorElem::fill_vector(&mut new_elem, vector) }?;
-
-        Some(Self(upsert))
+        match unsafe { fill(&upsert) } {
+            Some(()) => Ok(Self(upsert)),
+            None => Err(upsert),
+        }
     }
 
     pub(super) fn run(&self) -> Result<Answer, Error> {
         self.0.run()?;
         Ok(Cow::Borrowed(&b"STORED\r\n"[..]))
     }
+}
+
+/// # Safety
+///
+/// As for `Job::new`.
+unsafe fn fill(upsert: &upsert::Job) -> Option<()> {
+    // SAFETY: the caller's.
+    let old_elem = unsafe { Elem::new(upsert.old?) }.ok()?;
+    // SAFETY: the caller's.
+    let mut new_elem = unsafe { Elem::new(upsert.new) }.ok()?;
+
+    let old_elem = VectorElem::new(&old_elem, upsert.graph.scalar_kind())?;
+    let vector = old_elem.vector_bytes()?;
+
+    // SAFETY: the caller's.
+    unsafe { VectorElem::fill_vector(&mut new_elem, vector) }
 }
 
 #[cfg(test)]

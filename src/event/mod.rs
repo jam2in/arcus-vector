@@ -48,6 +48,9 @@ unsafe extern "C" fn on_item_event(
                 return;
             };
 
+            // The new element of an insert or a replace stays held until a delete or a replace.
+            let holds = matches!(job, Job::Upsert(_));
+
             let mut waiter = None;
             if let Some((expect, conn)) = Pending::take(&job) {
                 waiter = Some(Waiter::new(conn));
@@ -56,14 +59,21 @@ unsafe extern "C" fn on_item_event(
                     && let Job::Upsert(upsert) = job
                 {
                     // SAFETY: the event keeps its elements alive and its Map locked.
-                    let Some(setmeta) = (unsafe { setmeta::Job::new(upsert) }) else {
-                        return;
+                    job = match unsafe { setmeta::Job::new(upsert) } {
+                        Ok(setmeta) => Job::SetMeta(setmeta),
+                        Err(upsert) => match upsert.old {
+                            // The engine has swapped already: let the old element go, and keep the
+                            // new one, which has no vector, out of the graph.
+                            Some(old) => {
+                                waiter = None;
+                                Job::Delete(delete::Job::new(upsert.index, upsert.graph, old))
+                            }
+                            None => Job::Upsert(upsert),
+                        },
                     };
-                    job = Job::SetMeta(setmeta);
                 }
             }
 
-            let holds = matches!(job, Job::Upsert(_) | Job::SetMeta(_));
             if pool::submit(job, waiter) && holds {
                 ev.target_ref = 1;
             }
