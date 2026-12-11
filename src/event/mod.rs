@@ -56,10 +56,7 @@ unsafe extern "C" fn on_item_event(
                     && let Job::Upsert(upsert) = job
                 {
                     // SAFETY: the event keeps its elements alive and its Map locked.
-                    let Some(setmeta) = (unsafe { setmeta::Job::new(upsert) }) else {
-                        return;
-                    };
-                    job = Job::SetMeta(setmeta);
+                    job = Job::SetMeta(unsafe { setmeta::Job::new(upsert) });
                 }
             }
 

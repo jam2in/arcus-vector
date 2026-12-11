@@ -12,6 +12,7 @@ use crate::memcached::KEY_MAX_LENGTH;
 use crate::memcached::engine::{Elem, Store};
 use crate::memcached::server::Connection;
 use crate::memcached::server::Tokens;
+use crate::memcached::server::log;
 
 /// `vop setmeta <index> <vkey> <metabytes>`
 #[derive(Debug)]
@@ -61,7 +62,24 @@ impl Job {
     /// # Safety
     ///
     /// The elements of `upsert` live, their Map is locked, and no lane has the new one yet.
-    pub unsafe fn new(upsert: upsert::Job) -> Option<Self> {
+    pub unsafe fn new(upsert: upsert::Job) -> Self {
+        // The lane's replace still releases the old element.
+        // SAFETY: the caller's.
+        if unsafe { Self::fill(&upsert) }.is_none() {
+            log::warn("arcus-vector: setmeta could not copy the vector");
+        }
+        Self(upsert)
+    }
+
+    pub(super) fn run(&self) -> Result<Answer, Error> {
+        self.0.run()?;
+        Ok(Cow::Borrowed(&b"STORED\r\n"[..]))
+    }
+
+    /// # Safety
+    ///
+    /// As for `new`.
+    unsafe fn fill(upsert: &upsert::Job) -> Option<()> {
         // SAFETY: the caller's.
         let old_elem = unsafe { Elem::new(upsert.old?) }.ok()?;
         // SAFETY: the caller's.
@@ -71,14 +89,7 @@ impl Job {
         let vector = old_elem.vector_bytes()?;
 
         // SAFETY: the caller's.
-        unsafe { VectorElem::fill_vector(&mut new_elem, vector) }?;
-
-        Some(Self(upsert))
-    }
-
-    pub(super) fn run(&self) -> Result<Answer, Error> {
-        self.0.run()?;
-        Ok(Cow::Borrowed(&b"STORED\r\n"[..]))
+        unsafe { VectorElem::fill_vector(&mut new_elem, vector) }
     }
 }
 
