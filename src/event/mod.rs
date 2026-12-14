@@ -43,6 +43,10 @@ unsafe extern "C" fn on_item_event(
     guard(
         || (),
         || {
+            if matches!(ev.type_, EVENT_ELEM_INSERT | EVENT_ELEM_REPLACE) {
+                ev.target_ref = 1;
+            }
+
             let Some(mut job) = job_of(ev) else {
                 log::warn("arcus-vector: an event named no index");
                 return;
@@ -60,10 +64,7 @@ unsafe extern "C" fn on_item_event(
                 }
             }
 
-            let holds = matches!(job, Job::Upsert(_) | Job::SetMeta(_));
-            if pool::submit(job, waiter) && holds {
-                ev.target_ref = 1;
-            }
+            pool::submit(job, waiter);
         },
     );
 }
@@ -84,12 +85,20 @@ fn job_of(ev: &event_data_t) -> Option<Job> {
         return create::Job::new(index, map, item.value()?).map(Job::Create);
     }
 
-    let graph = index::of_map(&index, map)?;
+    let Some(graph) = index::of_map(&index, map) else {
+        let released = match ev.type_ {
+            EVENT_ELEM_REPLACE => source,
+            EVENT_ELEM_DELETE => target,
+            _ => return None,
+        };
+        return Some(Job::Delete(delete::Job::new(index, None, released)));
+    };
+
     let job = match ev.type_ {
         EVENT_ITEM_UNLINK => Job::Drop(drop::Job::new(index, &graph)),
         EVENT_ELEM_INSERT => Job::Upsert(upsert::Job::new(index, graph, None, target)),
         EVENT_ELEM_REPLACE => Job::Upsert(upsert::Job::new(index, graph, Some(source), target)),
-        EVENT_ELEM_DELETE => Job::Delete(delete::Job::new(index, graph, target)),
+        EVENT_ELEM_DELETE => Job::Delete(delete::Job::new(index, Some(graph), target)),
         _ => return None,
     };
 

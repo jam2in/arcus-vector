@@ -37,17 +37,20 @@ impl Request {
 
 pub struct Job {
     pub index: String,
-    pub graph: Arc<Graph>,
+    pub graph: Option<Arc<Graph>>,
     pub key: usize,
 }
 
 impl Job {
-    pub const fn new(index: String, graph: Arc<Graph>, key: usize) -> Self {
+    pub const fn new(index: String, graph: Option<Arc<Graph>>, key: usize) -> Self {
         Self { index, graph, key }
     }
 
     pub(super) fn run(&self) -> Result<Answer, Error> {
-        let removed = self.graph.remove(self.key);
+        let removed = match &self.graph {
+            Some(graph) => graph.remove(self.key),
+            None => Ok(false),
+        };
 
         if let Some(sweeper) = sweeper() {
             sweeper.release(self.key);
