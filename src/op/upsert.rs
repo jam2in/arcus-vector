@@ -121,20 +121,29 @@ impl Job {
         self.graph.add(self.new, &vector)
     }
 
+    /// Takes `old` out of the graph before `run` releases it, whatever the new element holds.
     fn relink(&self, old: usize) -> Result<(), Error> {
-        let kind = self.graph.scalar_kind();
-        // SAFETY: `old` is held until `run` releases it; `new` until a delete or a replace.
-        let (old_elem, new_elem) = unsafe { (Elem::new(old)?, Elem::new(self.new)?) };
-        let old_elem = VectorElem::new(&old_elem, kind).ok_or(Error::Internal)?;
-        let new_elem = VectorElem::new(&new_elem, kind).ok_or(Error::Internal)?;
-        let same = old_elem.same_vector(&new_elem) == Some(true);
-
-        if same && self.graph.rename(old, self.new)? {
+        if self.same_vector(old) && self.graph.rename(old, self.new)? {
             return Ok(());
         }
 
         self.graph.remove(old)?;
         self.add()
+    }
+
+    /// `false` if either element holds no vector, as a mop command can leave.
+    fn same_vector(&self, old: usize) -> bool {
+        let kind = self.graph.scalar_kind();
+        // SAFETY: `old` is held until `run` releases it; `new` until a delete or a replace.
+        let (Ok(old), Ok(new)) = (unsafe { (Elem::new(old), Elem::new(self.new)) }) else {
+            return false;
+        };
+        let (Some(old), Some(new)) = (VectorElem::new(&old, kind), VectorElem::new(&new, kind))
+        else {
+            return false;
+        };
+
+        old.same_vector(&new) == Some(true)
     }
 }
 

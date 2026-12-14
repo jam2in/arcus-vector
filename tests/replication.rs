@@ -275,3 +275,30 @@ fn a_drop_and_a_create_again_reach_the_slave() {
     eventually(&want, || slave.search(&index, &vector(0, 8), 5));
     assert_eq!(slave.getmeta(&index, "old"), line_of("NOT_FOUND_ELEMENT"));
 }
+
+#[test]
+fn a_mop_write_of_no_vector_leaves_the_index_consistent() {
+    let Some((mut master, mut slave)) = cluster() else {
+        return;
+    };
+    let index = fresh("mop");
+    master.create(&index, 4);
+    for i in 0..2 {
+        master.upsert(&index, &format!("v{i}"), &vector(i, 4), "{}");
+    }
+    // A mop write over a vector takes the vkey out of the index.
+    let line = format!("mop upsert {index} v0 3");
+    assert_eq!(master.call(&line, &[b"abc"]), line_of("REPLACED"));
+    // A vop upsert over a mop write puts the vkey in.
+    let line = format!("mop insert {index} v2 3");
+    assert_eq!(master.call(&line, &[b"abc"]), line_of("STORED"));
+    let reply = master.upsert(&index, "v2", &vector(2, 4), "{}");
+    assert_eq!(reply, line_of("REPLACED"));
+    let want = sorted(master.search(&index, &vector(0, 4), 10));
+    let Reply::Vectors(hits) = &want else {
+        panic!("a search: {want:?}");
+    };
+    let vkeys: Vec<&str> = hits.iter().map(|(vkey, _, _)| vkey.as_str()).collect();
+    assert_eq!(vkeys, ["v1", "v2"]);
+    eventually(&want, || sorted(slave.search(&index, &vector(0, 4), 10)));
+}
