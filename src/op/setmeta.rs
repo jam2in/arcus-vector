@@ -43,7 +43,20 @@ impl Request {
         check_size(&graph, &meta)?;
 
         let (dim, kind) = graph.layout();
-        let len = meta.len() + Quantized::byte_len(dim, kind);
+        let vector_len = Quantized::byte_len(dim, kind);
+
+        // A mop command can leave a value with no vector to copy into the update.
+        let old = store.get(&self.index, &self.vkey)?;
+        let has_vector = VectorElem::new(&old, kind)
+            .and_then(|elem| elem.vector_bytes())
+            .is_some_and(|vector| vector.len() == vector_len);
+        old.release();
+
+        if !has_vector {
+            return Err(Error::Internal);
+        }
+
+        let len = meta.len() + vector_len;
         let pending = event::Pending::new(conn, Expect::SetMeta);
 
         store.update(&self.index, &self.vkey, len, &meta)?;

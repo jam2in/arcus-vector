@@ -302,3 +302,28 @@ fn a_mop_write_of_no_vector_leaves_the_index_consistent() {
     assert_eq!(vkeys, ["v1", "v2"]);
     eventually(&want, || sorted(slave.search(&index, &vector(0, 4), 10)));
 }
+
+#[test]
+fn a_setmeta_over_a_mop_write_is_refused() {
+    let Some((mut master, mut slave)) = cluster() else {
+        return;
+    };
+    let index = fresh("setmeta");
+    master.create(&index, 4);
+    master.upsert(&index, "v0", &vector(0, 4), "{}");
+    // Too short to read, and long enough to read as a meta length.
+    for (vkey, value) in [("v1", &b"abc"[..]), ("v2", b"abcd")] {
+        let line = format!("mop insert {index} {vkey} {}", value.len());
+        assert_eq!(master.call(&line, &[value]), line_of("STORED"));
+        let line = format!("vop setmeta {index} {vkey} 2");
+        let reply = master.call(&line, &[b"{}"]);
+        assert_eq!(reply, line_of("SERVER_ERROR internal"), "{vkey}");
+    }
+    let want = sorted(master.search(&index, &vector(0, 4), 10));
+    let Reply::Vectors(hits) = &want else {
+        panic!("a search: {want:?}");
+    };
+    let vkeys: Vec<&str> = hits.iter().map(|(vkey, _, _)| vkey.as_str()).collect();
+    assert_eq!(vkeys, ["v0"]);
+    eventually(&want, || sorted(slave.search(&index, &vector(0, 4), 10)));
+}
