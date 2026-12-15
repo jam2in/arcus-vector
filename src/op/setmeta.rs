@@ -45,8 +45,9 @@ impl Request {
         let (dim, kind) = graph.layout();
         let len = meta.len() + Quantized::byte_len(dim, kind);
         let pending = event::Pending::new(conn, Expect::SetMeta);
+        let field = format!(" {}", self.vkey);
 
-        store.update(&self.index, &self.vkey, len, &meta)?;
+        store.update(&self.index, &field, len, &meta)?;
 
         if !pending.taken() {
             return Err(Error::Internal);

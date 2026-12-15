@@ -23,7 +23,7 @@ impl<'a> VectorElem<'a> {
     }
 
     pub fn vkey(&self) -> Option<&'a [u8]> {
-        self.elem.field()
+        self.elem.field()?.strip_prefix(b" ")
     }
 
     pub fn meta(&self) -> Option<&'a RawDocument> {

@@ -99,7 +99,7 @@ impl Job {
 pub(crate) mod tests {
     use super::*;
     use crate::memcached::KEY_MAX_LENGTH;
-    use crate::memcached::ffi::MAX_FIELD_LENG;
+    use crate::op::common::MAX_VKEY_LENGTH;
 
     pub(crate) fn parse_line(line: &str) -> Result<String, Error> {
         crate::tests::with_tokens(line, |tokens| {
@@ -146,10 +146,7 @@ pub(crate) mod tests {
                 format!("vop search {index} vector 8 5"),
             ]
         };
-        let (index, vkey) = (
-            "i".repeat(KEY_MAX_LENGTH),
-            "v".repeat(MAX_FIELD_LENG as usize),
-        );
+        let (index, vkey) = ("i".repeat(KEY_MAX_LENGTH), "v".repeat(MAX_VKEY_LENGTH));
         let (long_index, long_vkey) = (format!("{index}i"), format!("{vkey}v"));
         for line in named(&index, &vkey).into_iter().chain(indexed(&index)) {
             assert!(parse_line(&line).is_ok(), "{line:.40}");

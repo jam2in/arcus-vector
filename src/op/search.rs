@@ -86,7 +86,8 @@ impl Request {
         let graph = find_graph(store, &self.index)?;
         let vector = match &self.source {
             Source::Vkey(vkey) => {
-                let elem = store.get(&self.index, vkey)?;
+                let field = format!(" {}", vkey);
+                let elem = store.get(&self.index, &field)?;
                 let vector =
                     VectorElem::new(&elem, graph.scalar_kind()).and_then(|elem| elem.vector());
                 elem.release();

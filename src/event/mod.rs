@@ -8,7 +8,7 @@ pub use pending::Pending;
 
 use crate::guard;
 use crate::index;
-use crate::memcached::engine::Item;
+use crate::memcached::engine::{Elem, Item};
 use crate::memcached::ffi::{
     ENGINE_EVENT_TYPE, ENGINE_EVENT_TYPE_ON_EVENT_ITEM, event_data_t,
     event_type_t_EVENT_ELEM_DELETE as EVENT_ELEM_DELETE,
@@ -43,6 +43,16 @@ unsafe extern "C" fn on_item_event(
     guard(
         || (),
         || {
+            if !matches!(ev.type_, EVENT_ITEM_LINK | EVENT_ITEM_UNLINK) {
+                // SAFETY: the event keeps its elements alive.
+                let elem = unsafe { Elem::new(ev.target.expose_provenance()) }.ok();
+                let field = elem.as_ref().and_then(Elem::field).unwrap_or_default();
+
+                if !field.starts_with(b" ") {
+                    return;
+                }
+            }
+
             if matches!(ev.type_, EVENT_ELEM_INSERT | EVENT_ELEM_REPLACE) {
                 ev.target_ref = 1;
             }

@@ -26,7 +26,8 @@ impl Request {
 
     pub(super) fn execute(self, store: Store) -> Result<Reply, Error> {
         let graph = find_graph(store, &self.index)?;
-        let elem = store.get(&self.index, &self.vkey)?;
+        let field = format!(" {}", self.vkey);
+        let elem = store.get(&self.index, &field)?;
         let json = VectorElem::new(&elem, graph.scalar_kind())
             .and_then(|elem| elem.meta())
             .ok_or(Error::Internal)
