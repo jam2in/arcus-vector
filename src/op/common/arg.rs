@@ -4,7 +4,7 @@ use std::str::FromStr;
 use crate::error::Error;
 use crate::memcached::ffi::MAX_FIELD_LENG;
 
-pub(crate) const MAX_VKEY_LENGTH: usize = MAX_FIELD_LENG as usize;
+pub(crate) const MAX_VKEY_LENGTH: usize = MAX_FIELD_LENG as usize - 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Format {

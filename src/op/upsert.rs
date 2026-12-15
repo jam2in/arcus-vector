@@ -66,8 +66,9 @@ impl Request {
 
         let vector = vector.to_bytes();
         let _pending = event::Pending::new(conn, Expect::Upsert);
+        let field = format!(" {}", self.vkey);
 
-        store.upsert(&self.index, &self.vkey, meta.len() + vector.len(), |elem| {
+        store.upsert(&self.index, &field, meta.len() + vector.len(), |elem| {
             // SAFETY: the element is new and only ours.
             unsafe {
                 VectorElem::fill_meta(elem, &meta)?;
