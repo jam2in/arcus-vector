@@ -26,8 +26,13 @@ impl Request {
 
     pub(super) fn execute(self, conn: Connection, store: Store) -> Result<Reply, Error> {
         find_graph(store, &self.index)?;
-        let _pending = event::Pending::new(conn, Expect::Drop);
+        let pending = event::Pending::new(conn, Expect::Drop);
         store.remove(&self.index)?;
+
+        if !pending.taken() {
+            return Err(Error::Internal);
+        }
+
         Ok(Reply::Later)
     }
 }

@@ -80,8 +80,13 @@ impl Request {
         config.extend_from_slice(b"\r\n");
 
         let _creating = index::creating();
-        let _pending = event::Pending::new(conn, Expect::Create);
+        let pending = event::Pending::new(conn, Expect::Create);
         store.create(&self.index, &config, self.maxcount, self.exptime)?;
+
+        if !pending.taken() {
+            return Err(Error::Internal);
+        }
+
         Ok(Reply::Later)
     }
 }

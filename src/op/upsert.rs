@@ -65,7 +65,7 @@ impl Request {
         check_size(&graph, &meta)?;
 
         let vector = vector.to_bytes();
-        let _pending = event::Pending::new(conn, Expect::Upsert);
+        let pending = event::Pending::new(conn, Expect::Upsert);
         let field = format!(" {}", self.vkey);
 
         store.upsert(&self.index, &field, meta.len() + vector.len(), |elem| {
@@ -75,6 +75,10 @@ impl Request {
                 VectorElem::fill_vector(elem, &vector)
             }
         })?;
+
+        if !pending.taken() {
+            return Err(Error::Internal);
+        }
 
         Ok(Reply::Later)
     }

@@ -30,10 +30,14 @@ impl Request {
     pub(super) fn execute(self, conn: Connection, store: Store) -> Result<Reply, Error> {
         find_graph(store, &self.index)?;
 
-        let _pending = event::Pending::new(conn, Expect::Delete);
+        let pending = event::Pending::new(conn, Expect::Delete);
         let field = format!(" {}", self.vkey);
 
         store.delete(&self.index, &field)?;
+
+        if !pending.taken() {
+            return Err(Error::Internal);
+        }
 
         Ok(Reply::Later)
     }
