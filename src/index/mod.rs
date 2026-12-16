@@ -2,6 +2,7 @@ pub mod config;
 mod graph;
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::{Arc, LazyLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::error::Error;
@@ -14,7 +15,21 @@ struct Entry {
     graph: Arc<Graph>,
 }
 
+pub struct GraphGuard {
+    graph: Arc<Graph>,
+    _creating: RwLockReadGuard<'static, ()>,
+}
+
+impl Deref for GraphGuard {
+    type Target = Graph;
+
+    fn deref(&self) -> &Graph {
+        &self.graph
+    }
+}
+
 static INDEXES: LazyLock<RwLock<HashMap<String, Entry>>> = LazyLock::new(RwLock::default);
+static CREATING: RwLock<()> = RwLock::new(());
 
 pub fn create(name: &str, map: usize, config: &[u8]) -> Result<Arc<Graph>, Error> {
     let options = options_of(config).ok_or(Error::TypeMismatch)?;
@@ -60,6 +75,19 @@ pub fn of_map(name: &str, map: usize) -> Option<Arc<Graph>> {
     }
 
     Some(Arc::clone(&entry.graph))
+}
+
+pub fn hold(name: &str) -> Option<GraphGuard> {
+    let creating = CREATING.read().unwrap_or_else(PoisonError::into_inner);
+
+    Some(GraphGuard {
+        graph: get(name)?,
+        _creating: creating,
+    })
+}
+
+pub fn creating() -> RwLockWriteGuard<'static, ()> {
+    CREATING.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn read() -> RwLockReadGuard<'static, HashMap<String, Entry>> {

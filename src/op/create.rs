@@ -79,6 +79,7 @@ impl Request {
         let mut config = index::config_of(&self)?;
         config.extend_from_slice(b"\r\n");
 
+        let _creating = index::creating();
         let _pending = event::Pending::new(conn, Expect::Create);
         store.create(&self.index, &config, self.maxcount, self.exptime)?;
         Ok(Reply::Later)

@@ -1,14 +1,12 @@
-use std::sync::Arc;
-
 use super::Format;
 use crate::data::quant::Quantized;
 use crate::error::Error;
-use crate::index::{self, Graph};
+use crate::index::{self, Graph, GraphGuard};
 use crate::memcached::MAX_ELEMENT_BYTES;
 use crate::memcached::engine::Store;
 
-pub(crate) fn find_graph(store: Store, index: &str) -> Result<Arc<Graph>, Error> {
-    index::get(index).ok_or_else(|| match store.exist(index) {
+pub(crate) fn find_graph(store: Store, index: &str) -> Result<GraphGuard, Error> {
+    index::hold(index).ok_or_else(|| match store.exist(index) {
         Ok(()) => Error::TypeMismatch,
         Err(_) => Error::NotFound,
     })
@@ -41,6 +39,8 @@ pub(crate) fn check_size(graph: &Graph, meta: &[u8]) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     fn graph(name: &str, dim: i32, metric: &str, quant: &str) -> Arc<Graph> {
