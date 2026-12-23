@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
@@ -29,7 +29,6 @@ impl Queue {
 pub(super) struct Lane {
     id: usize,
     job_tx: Sender<Task>,
-    remaining_count: AtomicUsize,
     closed: AtomicBool,
 }
 
@@ -39,7 +38,6 @@ impl Lane {
         let lane: &'static Self = Box::leak(Box::new(Self {
             id,
             job_tx,
-            remaining_count: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
         }));
 
@@ -63,20 +61,8 @@ impl Lane {
         Some(lane)
     }
 
-    pub(super) fn remaining_count(&self) -> usize {
-        self.remaining_count.load(Ordering::Relaxed)
-    }
-
     pub(super) fn send(&self, job: Job, waiter: Option<Waiter>) -> bool {
-        self.remaining_count.fetch_add(1, Ordering::Relaxed);
-
-        match self.job_tx.send(Task::Job(job, waiter)) {
-            Ok(()) => true,
-            Err(_) => {
-                self.remaining_count.fetch_sub(1, Ordering::Relaxed);
-                false
-            }
-        }
+        self.job_tx.send(Task::Job(job, waiter)).is_ok()
     }
 
     pub(super) fn close(&self) {
@@ -99,8 +85,6 @@ impl Lane {
                 }))),
                 Task::Stop => break,
             }
-
-            self.remaining_count.fetch_sub(1, Ordering::Relaxed);
         }
     }
 }

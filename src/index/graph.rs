@@ -6,7 +6,7 @@ use usearch::{Index, IndexOptions, ScalarKind, VectorType, b1x8};
 
 use crate::data::quant::Quantized;
 use crate::error::Error;
-use crate::pool::NUM_LANES;
+use crate::pool::{NUM_SEARCH_LANES, NUM_WRITE_LANES};
 
 const MIN_CAPACITY: usize = 1024;
 const FREE_KEY: u64 = u64::MAX;
@@ -45,7 +45,7 @@ impl Graph {
     }
 
     pub fn add(&self, key: usize, vector: &Quantized) -> Result<(), Error> {
-        self.reserve(self.len()? + NUM_LANES)?;
+        self.reserve(self.len()? + NUM_WRITE_LANES)?;
         let index = self.read()?;
         let key = key as u64;
         let added = match vector {
@@ -102,7 +102,8 @@ impl Graph {
         }
 
         let target = needed.max(reserved * 2);
-        let reserved = index.reserve_capacity_and_threads(target, NUM_LANES);
+        let reserved =
+            index.reserve_capacity_and_threads(target, NUM_WRITE_LANES + *NUM_SEARCH_LANES);
         reserved.map_err(|_| Error::OutOfMemory)?;
 
         self.reserved.store(target, Ordering::Release);
@@ -124,7 +125,8 @@ impl Graph {
     fn index(&self) -> Result<&RwLock<Index>, Error> {
         let built = self.index.get_or_init(|| {
             let index = Index::new(&self.options).map_err(|_| Error::Internal)?;
-            let reserved = index.reserve_capacity_and_threads(MIN_CAPACITY, NUM_LANES);
+            let reserved = index
+                .reserve_capacity_and_threads(MIN_CAPACITY, NUM_WRITE_LANES + *NUM_SEARCH_LANES);
 
             reserved.map_err(|_| Error::OutOfMemory)?;
 
@@ -296,7 +298,7 @@ mod tests {
     fn lanes_add_while_others_search_as_it_grows() {
         // Each thread takes one of the graph's per-lane slots, as a lane does.
         const SEARCHERS: usize = 3;
-        const ADDERS: usize = NUM_LANES - SEARCHERS;
+        const ADDERS: usize = NUM_WRITE_LANES - SEARCHERS;
         let g = graph(4, ScalarKind::F32);
         thread::scope(|s| {
             let g = &g;

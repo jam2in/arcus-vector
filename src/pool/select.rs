@@ -1,14 +1,14 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 use super::lane::Lane;
-use super::{NUM_LANES, POOL};
+use super::{NUM_WRITE_LANES, SEARCH_POOL, WRITE_POOL};
 use crate::memcached::engine::Elem;
 use crate::op::{Job, setmeta};
 
 pub(super) fn lane_of(job: &Job) -> Option<&'static Lane> {
     match job {
-        Job::Search(_) => idlest_lane(),
+        Job::Search(_) => search_lane(),
         Job::Delete(job) => key_lane(&job.index, Some(job.key)),
         Job::Upsert(job) => key_lane(&job.index, Some(job.new)),
         Job::SetMeta(setmeta::Job(job)) => key_lane(&job.index, Some(job.new)),
@@ -25,38 +25,15 @@ fn key_lane(index: &str, elem: Option<usize>) -> Option<&'static Lane> {
     index.hash(&mut hasher);
     elem.as_ref().and_then(Elem::field).hash(&mut hasher);
 
-    let slot = POOL.get((hasher.finish() % NUM_LANES as u64) as usize)?;
+    let slot = WRITE_POOL.get((hasher.finish() % NUM_WRITE_LANES as u64) as usize)?;
     // SAFETY: a non-null slot holds a leaked lane, never freed.
     unsafe { slot.load(Ordering::Acquire).as_ref() }
 }
 
-fn idlest_lane() -> Option<&'static Lane> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    let start = NEXT.fetch_add(1, Ordering::Relaxed) % NUM_LANES;
-    let (head, tail) = POOL.split_at(start);
-    let mut idlest = None;
-    let mut min = usize::MAX;
-
-    for slot in tail.iter().chain(head) {
-        // SAFETY: a non-null slot holds a leaked lane, never freed.
-        let Some(lane) = (unsafe { slot.load(Ordering::Acquire).as_ref() }) else {
-            continue;
-        };
-
-        let remaining_count = lane.remaining_count();
-
-        if remaining_count < min {
-            idlest = Some(lane);
-            min = remaining_count;
-        }
-
-        if min == 0 {
-            break;
-        }
-    }
-
-    idlest
+fn search_lane() -> Option<&'static Lane> {
+    // SAFETY: a non-null `SEARCH_POOL` is leaked, never freed.
+    let lanes = unsafe { SEARCH_POOL.load(Ordering::Acquire).as_ref() }?;
+    lanes.first().copied()
 }
 
 #[cfg(test)]
@@ -72,7 +49,7 @@ mod tests {
     fn start_lanes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            for (n, slot) in POOL.iter().enumerate() {
+            for (n, slot) in WRITE_POOL.iter().enumerate() {
                 let lane = Lane::start(n, Queue::new()).unwrap();
                 slot.store(ptr::from_ref(lane).cast_mut(), Ordering::Release);
             }
@@ -87,6 +64,6 @@ mod tests {
         let spread = (0..1000)
             .map(|n| lane(&format!("idx{n}")))
             .collect::<HashSet<_>>();
-        assert_eq!(spread.len(), NUM_LANES);
+        assert_eq!(spread.len(), NUM_WRITE_LANES);
     }
 }
