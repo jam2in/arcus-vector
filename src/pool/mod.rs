@@ -3,6 +3,7 @@ mod select;
 mod sweeper;
 mod waiter;
 
+use std::num::NonZero;
 use std::os::raw::c_int;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -18,7 +19,7 @@ use crate::op::Job;
 
 pub const NUM_WRITE_LANES: usize = 24;
 pub static NUM_SEARCH_LANES: LazyLock<usize> =
-    LazyLock::new(|| std::thread::available_parallelism().map_or(1, |n| n.get() * 3 / 2));
+    LazyLock::new(|| std::thread::available_parallelism().map_or(1, NonZero::get));
 
 static WRITE_POOL: [AtomicPtr<Lane>; NUM_WRITE_LANES] =
     [const { AtomicPtr::new(ptr::null_mut()) }; NUM_WRITE_LANES];
