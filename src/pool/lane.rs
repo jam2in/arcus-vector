@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 
 use super::Waiter;
 use crate::memcached::server::log;
@@ -12,6 +13,19 @@ enum Task {
     Stop,
 }
 
+#[derive(Clone)]
+pub(super) struct Queue {
+    job_tx: Sender<Task>,
+    job_rx: Receiver<Task>,
+}
+
+impl Queue {
+    pub(super) fn new() -> Self {
+        let (job_tx, job_rx) = unbounded();
+        Self { job_tx, job_rx }
+    }
+}
+
 pub(super) struct Lane {
     id: usize,
     job_tx: Sender<Task>,
@@ -20,9 +34,8 @@ pub(super) struct Lane {
 }
 
 impl Lane {
-    pub(super) fn start(id: usize) -> Option<&'static Self> {
-        let (job_tx, job_rx) = channel();
-        let (ready_tx, ready_rx) = channel();
+    pub(super) fn start(id: usize, Queue { job_tx, job_rx }: Queue) -> Option<&'static Self> {
+        let (ready_tx, ready_rx) = bounded(1);
         let lane: &'static Self = Box::leak(Box::new(Self {
             id,
             job_tx,

@@ -66,13 +66,14 @@ mod tests {
     use std::sync::Once;
 
     use super::*;
+    use crate::pool::lane::Queue;
     use std::sync::atomic::Ordering;
 
     fn start_lanes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             for (n, slot) in POOL.iter().enumerate() {
-                let lane = Lane::start(n).unwrap();
+                let lane = Lane::start(n, Queue::new()).unwrap();
                 slot.store(ptr::from_ref(lane).cast_mut(), Ordering::Release);
             }
         });

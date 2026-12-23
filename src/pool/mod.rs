@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 pub use waiter::Waiter;
 
-use lane::Lane;
+use lane::{Lane, Queue};
 use select::lane_of;
 use sweeper::Sweeper;
 
@@ -42,7 +42,7 @@ pub(crate) fn sweeper() -> Option<&'static Sweeper> {
 
 fn start_all() -> bool {
     for (n, slot) in POOL.iter().enumerate() {
-        let Some(lane) = Lane::start(n) else {
+        let Some(lane) = Lane::start(n, Queue::new()) else {
             return false;
         };
 
