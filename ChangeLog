@@ -1,0 +1,18 @@
+# 2026-12-24 [version 0.1.0]
+## 🐣 New Features
+  - Add `vop` ASCII protocol extension, loaded with `-X`.
+  - Add `vop create` and `vop drop` commands for vector indexes.
+  - Add `vop upsert`, `vop setmeta`, `vop getmeta` and `vop delete` commands.
+  - Add `vop search` command by a stored vkey or by a given vector.
+  - Support `cos`, `l2`, `ip`, `hamming` and `tanimoto` metrics.
+  - Support `f32`, `f16`, `i8` and `b1` quantization.
+  - Support metadata filters in `vop search`.
+  - Block `mop` commands from accessing the elements of a vector index.
+## 📝 Documentation
+  - Add license file.
+  - Add the vop command reference (`docs/commands.md`).
+  - Add a README with a usage example.
+## ✅ Testing
+  - Add CI that builds against arcus-memcached-EE and runs lint and tests. #2
+  - Add replication tests that check vop writes on the master reach the slave.
+  - Allow running the replication tests against a given cluster.
