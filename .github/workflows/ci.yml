@@ -139,7 +139,7 @@ jobs:
             jam2in/zkcli:3.5.9
           for port in 11211 11212; do
             "$PREFIX/bin/memcached" -E "$PREFIX/lib/default_engine.so" \
-              -X "$GITHUB_WORKSPACE/target/debug/libarcusv.so" \
+              -X "$GITHUB_WORKSPACE/target/debug/libarcus_vector.so" \
               -m 64 -z 127.0.0.1:2181 -d -p "$port"
             until printf 'ready\r\nquit\r\n' | nc 127.0.0.1 "$port" | grep -q '^READY'; do sleep 1; done
           done

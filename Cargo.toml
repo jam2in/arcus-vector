@@ -8,8 +8,7 @@ rust-version = "1.93"
 publish = false
 
 [lib]
-# memcached loads the module as `libarcusv.so` with `-X`.
-name = "arcusv"
+# memcached loads the module as `libarcus_vector.so` with `-X`.
 crate-type = ["cdylib"]
 
 [lints.rust]
